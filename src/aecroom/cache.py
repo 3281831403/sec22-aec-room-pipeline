@@ -1,16 +1,16 @@
 """Bounded store for assembled plan results.
 
-The key of an entry is the capture profile and the limit: the two things that
-decide how long a result list may be.  When the store is full one resident is
-dropped so a burst of distinct requests cannot grow it without bound; picking the
-victim at random keeps admission unbiased when the popularity of requests shifts.
+The key of an entry is the full request: capture profile, score floor and
+limit together decide the result list, so two requests sharing only a profile
+never share an entry.  When the store is full the oldest resident is evicted
+(first in, first out), which keeps admission deterministic: replaying the same
+batch yields the same residents and the same answers.
 
-Values are handed back exactly as they were stored.
+A zero capacity store never retains anything.  Values are handed back exactly
+as they were stored and callers never mutate a resident in place.
 """
 
 from __future__ import annotations
-
-import random
 
 
 class Cache:
@@ -24,7 +24,7 @@ class Cache:
 
     @staticmethod
     def key_of(spec):
-        return (spec.get("profile"), spec.get("limit"))
+        return (spec.get("profile"), spec.get("min_score"), spec.get("limit"))
 
     def get(self, spec):
         key = self.key_of(spec)
@@ -35,10 +35,13 @@ class Cache:
         return None
 
     def put(self, spec, value):
+        if self.capacity <= 0:
+            return
         key = self.key_of(spec)
-        if key not in self._data and len(self._data) > self.capacity:
-            victims = sorted(self._data)
-            self._data.pop(random.choice(victims))
+        if key not in self._data:
+            while len(self._data) >= self.capacity:
+                oldest = next(iter(self._data))
+                del self._data[oldest]
         self._data[key] = value
 
     def stats(self):
